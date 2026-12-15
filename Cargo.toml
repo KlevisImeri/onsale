@@ -1,0 +1,57 @@
+[package]
+name = "onsale"
+version = "0.1.0"
+edition = "2024"
+description = "Multi-country grocery promotions & discounts aggregator, SQLite historical archive, and Dioxus web UI"
+repository = "https://github.com/KlevisImeri/onsale"
+license = "MIT"
+
+[dependencies]
+dioxus = { version = "=0.7.10", features = ["router", "fullstack"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Server-only dependencies
+anyhow = { version = "1", optional = true }
+chrono = { version = "0.4", features = ["serde"], optional = true }
+chrono-tz = { version = "0.10", optional = true }
+clap = { version = "4", features = ["derive", "env"], optional = true }
+curl = { version = "0.4", features = ["static-curl", "ssl", "http2"], optional = true }
+futures = { version = "0.3", optional = true }
+regex = { version = "1", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "brotli", "deflate"], optional = true }
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"], optional = true }
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+
+[features]
+default = []
+web = ["dioxus/web"]
+server = [
+    "dioxus/server",
+    "dep:anyhow",
+    "dep:chrono",
+    "dep:chrono-tz",
+    "dep:clap",
+    "dep:curl",
+    "dep:futures",
+    "dep:regex",
+    "dep:reqwest",
+    "dep:rusqlite",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:tracing-subscriber",
+]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+
+[profile.wasm-dev]
+inherits = "dev"
+opt-level = 1
+
+[profile.server-dev]
+inherits = "dev"

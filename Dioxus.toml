@@ -1,0 +1,9 @@
+[application]
+name = "onsale"
+asset_dir = "public"
+
+[web.app]
+title = "OnSale — Grocery Discounts & Price Archive"
+
+[web.watcher]
+watch_path = ["src", "assets", "public"]

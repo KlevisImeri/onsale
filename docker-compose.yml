@@ -1,0 +1,21 @@
+services:
+  onsale:
+    build: .
+    container_name: onsale
+    restart: unless-stopped
+    ports:
+      # Bound to loopback on a dedicated non-standard port to avoid collisions
+      # with other local containers; fronted by Cloudflare Tunnel or reverse proxy.
+      - "127.0.0.1:${HOST_PORT:-8742}:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      DATABASE_PATH: /data/onsale.db
+      IP: 0.0.0.0
+      PORT: 8080
+      ONSALE_SYNC_INTERVAL_HOURS: ${ONSALE_SYNC_INTERVAL_HOURS:-12}
+      ONSALE_SYNC_ON_START: ${ONSALE_SYNC_ON_START:-true}
+      ONSALE_MAX_ITEMS_PER_MARKET: ${ONSALE_MAX_ITEMS_PER_MARKET:-1000}
+      ONSALE_MIGROS_REGION_ID: ${ONSALE_MIGROS_REGION_ID:-2}
+      ONSALE_ALDI_SERVICE_POINT: ${ONSALE_ALDI_SERVICE_POINT:-E172}
+      RUST_LOG: ${RUST_LOG:-onsale=info}
