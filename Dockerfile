@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:bookworm AS builder
+FROM rust:trixie AS builder
 
 ARG TARGETARCH
 ARG DX_VERSION=v0.7.10
@@ -34,7 +34,7 @@ COPY src ./src
 
 RUN dx build --release --fullstack
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \

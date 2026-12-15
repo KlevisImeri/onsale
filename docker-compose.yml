@@ -1,5 +1,6 @@
 services:
   onsale:
+    image: onsale:latest
     build: .
     container_name: onsale
     restart: unless-stopped
