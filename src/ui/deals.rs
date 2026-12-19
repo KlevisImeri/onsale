@@ -287,6 +287,34 @@ pub fn DealsView() -> Element {
 
 #[component]
 fn DealCard(deal: DealView) -> Element {
+    let product_url = deal
+        .product_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string);
+
+    if let Some(url) = product_url {
+        rsx! {
+            a {
+                class: "deal-card deal-card-link",
+                href: "{url}",
+                target: "_blank",
+                rel: "noopener noreferrer",
+                DealCardInner { deal, has_link: true }
+            }
+        }
+    } else {
+        rsx! {
+            article { class: "deal-card",
+                DealCardInner { deal, has_link: false }
+            }
+        }
+    }
+}
+
+#[component]
+fn DealCardInner(deal: DealView, has_link: bool) -> Element {
     let badge_text = if let Some(pct) = deal.discount_pct.filter(|p| *p > 0.0) {
         Some(format!("-{pct:.0}%"))
     } else {
@@ -305,87 +333,165 @@ fn DealCard(deal: DealView) -> Element {
     };
 
     rsx! {
-        article { class: "deal-card",
-            div { class: "deal-media",
-                if let Some(img) = &deal.image_url {
-                    img { src: "{img}", alt: "{deal.name}", loading: "lazy" }
-                } else {
-                    div { class: "deal-media-empty", "{deal.market_name}" }
-                }
-
-                if let Some(badge) = badge_text {
-                    span { class: "badge-discount", "{badge}" }
-                }
-                span { class: chain_badge_class(&deal.chain), "{deal.chain} · {deal.country}" }
+        div { class: "deal-media",
+            if let Some(img) = &deal.image_url {
+                img { src: "{img}", alt: "{deal.name}", loading: "lazy" }
+            } else {
+                div { class: "deal-media-empty", "{deal.market_name}" }
             }
 
-            div { class: "deal-body",
-                div { class: "deal-meta-top",
-                    span { class: "deal-brand",
-                        if let Some(b) = &deal.brand { "{b}" } else { "{deal.market_name}" }
-                    }
-                    if let Some(sz) = &deal.size_raw {
-                        span { "{sz}" }
-                    }
+            if let Some(badge) = badge_text {
+                span { class: "badge-discount", "{badge}" }
+            }
+            span { class: chain_badge_class(&deal.chain), "{deal.chain} · {deal.country}" }
+        }
+
+        div { class: "deal-body",
+            div { class: "deal-meta-top",
+                span { class: "deal-brand",
+                    if let Some(b) = &deal.brand { "{b}" } else { "{deal.market_name}" }
                 }
-
-                div { class: "deal-name", title: "{deal.name}", "{deal.name}" }
-
-                if let Some(cat) = deal.category_path.as_deref().or(deal.category_root.as_deref()) {
-                    div { class: "deal-cat", title: "{cat}", "{cat}" }
-                }
-
-                div { class: "pill-list",
-                    if deal.is_organic {
-                        span { class: "mini-pill bio", "Bio" }
-                    }
-                    if deal.is_vegan {
-                        span { class: "mini-pill bio", "Vegan" }
-                    } else if deal.is_vegetarian {
-                        span { class: "mini-pill", "Vegetarian" }
-                    }
-                    if deal.is_regional {
-                        span { class: "mini-pill", "Regional" }
-                    }
-                    if let Some(prot) = deal.protein_g.filter(|p| *p >= 12.0) {
-                        span { class: "mini-pill prot", "{prot:.0}g protein/100g" }
-                    }
-                    if let Some(rating) = deal.average_rating {
-                        span { class: "mini-pill", "★ {rating:.1}" }
-                    }
-                }
-
-                div { class: "deal-prices",
-                    div {
-                        span { class: "price-now", "{deal.currency} {deal.price:.2}" }
-                        if let Some(reg) = deal.regular_price.filter(|r| *r > deal.price) {
-                            span { class: "price-was", "{deal.currency} {reg:.2}" }
-                        }
-                    }
-                    if let Some(up) = unit_str {
-                        span { class: "unit-price", "{up}" }
-                    }
-                }
-
-                div { class: "deal-footer",
-                    span {
-                        if let Some(v) = valid_label {
-                            "{v}"
-                        } else {
-                            "Seen {deal.times_seen}x"
-                        }
-                    }
-                    if let Some(url) = &deal.product_url {
-                        a {
-                            class: "deal-link",
-                            href: "{url}",
-                            target: "_blank",
-                            rel: "noopener noreferrer",
-                            "Open →"
-                        }
-                    }
+                if let Some(sz) = &deal.size_raw {
+                    span { "{sz}" }
                 }
             }
+
+            div { class: "deal-name", title: "{deal.name}", "{deal.name}" }
+
+            if let Some(cat) = deal.category_path.as_deref().or(deal.category_root.as_deref()) {
+                div { class: "deal-cat", title: "{cat}", "{cat}" }
+            }
+
+            div { class: "pill-list",
+                if deal.is_organic {
+                    span { class: "mini-pill bio", "Bio" }
+                }
+                if deal.is_vegan {
+                    span { class: "mini-pill bio", "Vegan" }
+                } else if deal.is_vegetarian {
+                    span { class: "mini-pill", "Vegetarian" }
+                }
+                if deal.is_regional {
+                    span { class: "mini-pill", "Regional" }
+                }
+                if let Some(prot) = deal.protein_g.filter(|p| *p >= 12.0) {
+                    span { class: "mini-pill prot", "{prot:.0}g protein/100g" }
+                }
+                if let Some(rating) = deal.average_rating {
+                    span { class: "mini-pill", "★ {rating:.1}" }
+                }
+            }
+
+            div { class: "deal-prices",
+                div {
+                    span { class: "price-now", "{deal.currency} {deal.price:.2}" }
+                    if let Some(reg) = deal.regular_price.filter(|r| *r > deal.price) {
+                        span { class: "price-was", "{deal.currency} {reg:.2}" }
+                    }
+                }
+                if let Some(up) = unit_str {
+                    span { class: "unit-price", "{up}" }
+                }
+            }
+
+            div { class: "deal-footer",
+                span {
+                    if let Some(v) = valid_label {
+                        "{v}"
+                    } else {
+                        "Seen {deal.times_seen}x"
+                    }
+                }
+                if has_link {
+                    span { class: "deal-link", "Open →" }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+
+    fn sample_deal(product_url: Option<&str>) -> DealView {
+        DealView {
+            offer_id: 1,
+            product_id: 10,
+            market_id: "ch:migros".to_string(),
+            chain: "migros".to_string(),
+            country: "CH".to_string(),
+            market_name: "Migros".to_string(),
+            external_id: "12345".to_string(),
+            gtin: None,
+            name: "Bio Pouletbrust".to_string(),
+            subtitle: None,
+            description: None,
+            brand: Some("M-Classic".to_string()),
+            category_root: Some("Meat".to_string()),
+            category_path: Some("Meat / Poultry".to_string()),
+            size_raw: Some("300g".to_string()),
+            base_quantity_g_or_ml: Some(300.0),
+            multipack_count: None,
+            origin: Some("CH".to_string()),
+            image_url: None,
+            product_url: product_url.map(str::to_string),
+            labels: None,
+            tags: None,
+            is_organic: true,
+            is_vegan: false,
+            is_vegetarian: false,
+            is_gluten_free: false,
+            is_lactose_free: false,
+            is_regional: false,
+            is_alcohol: false,
+            is_online_only: false,
+            average_rating: None,
+            energy_kcal: None,
+            protein_g: Some(23.0),
+            price: 5.95,
+            regular_price: Some(9.95),
+            currency: "CHF".to_string(),
+            discount_amount: Some(4.0),
+            discount_pct: Some(40.2),
+            unit_price: Some(19.83),
+            unit_price_base: Some("kg".to_string()),
+            unit_price_raw: None,
+            promo_type: None,
+            promo_badge: None,
+            promo_description: None,
+            campaign_title: None,
+            valid_from: None,
+            valid_to: Some("2026-12-25".to_string()),
+            valid_text: None,
+            is_active: true,
+            first_seen_at: "2026-12-19T12:00:00Z".to_string(),
+            last_seen_at: "2026-12-19T12:00:00Z".to_string(),
+            times_seen: 1,
+        }
+    }
+
+    #[test]
+    fn deal_card_with_url_renders_whole_card_as_anchor() {
+        let deal = sample_deal(Some("https://www.migros.ch/de/product/12345"));
+        let html = dioxus::ssr::render_element(rsx! { DealCard { deal } });
+        assert!(html.contains("<a class=\"deal-card deal-card-link\""));
+        assert!(html.contains("href=\"https://www.migros.ch/de/product/12345\""));
+        assert!(html.contains("target=\"_blank\""));
+        assert!(html.contains("rel=\"noopener noreferrer\""));
+        assert!(html.contains("<span class=\"deal-link\">Open →</span>"));
+        assert_eq!(html.matches("<a ").count(), 1);
+    }
+
+    #[test]
+    fn deal_card_without_url_renders_non_clickable_article() {
+        for url in [None, Some(""), Some("   ")] {
+            let deal = sample_deal(url);
+            let html = dioxus::ssr::render_element(rsx! { DealCard { deal } });
+            assert!(html.contains("<article class=\"deal-card\">"));
+            assert!(!html.contains("deal-card-link"));
+            assert!(!html.contains("<a "));
+            assert!(!html.contains("Open →"));
         }
     }
 }
