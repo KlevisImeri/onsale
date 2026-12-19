@@ -29,6 +29,7 @@ RUN case "${TARGETARCH}" in \
 WORKDIR /src
 
 COPY Cargo.toml Cargo.lock Dioxus.toml ./
+COPY xtask ./xtask
 COPY assets ./assets
 COPY src ./src
 

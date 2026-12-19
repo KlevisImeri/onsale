@@ -28,16 +28,19 @@ docker compose pull && docker compose up -d
 
 Your SQLite database persists at `./data/onsale.db` and can be queried directly with `sqlite3` or any analytics tool while the service runs (WAL mode enabled).
 
-### Local Build, Push to `ghcr.io`, and Deploy
+### Local Build, Push to `ghcr.io`, and Deploy (`cargo xtask`)
 
-Images are built locally and pushed directly to GitHub Container Registry (no cloud CI build):
+Powered by [`klevis-xtask`](https://github.com/KlevisImeri/klevis-xtask) — images are built locally and pushed directly to GitHub Container Registry via `gh auth token` (no cloud CI build):
 
 ```bash
 # One-time: make sure your gh CLI token includes write:packages
 gh auth refresh -h github.com -s write:packages
 
-# Test, build locally, log into ghcr.io via gh, push image, and update sshkos0
-./deploy.sh
+# Test, build locally, push ghcr.io/klevisimeri/onsale:latest, and deploy to sshkos0:8084
+cargo xtask docker-deploy
+
+# Full versioned release (bump Cargo.toml, push :vX.Y.Z + :latest, git tag, GitHub Release, deploy)
+cargo xtask docker-release patch
 ```
 
 ## Local Development
