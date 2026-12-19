@@ -21,6 +21,7 @@ pub enum Route {
 pub fn App() -> Element {
     rsx! {
         document::Title { "OnSale — Grocery Discounts & Price Archive" }
+        document::Link { rel: "icon", r#type: "image/svg+xml", href: asset!("/assets/logo.svg") }
         document::Stylesheet { href: asset!("/assets/style.css") }
         Router::<Route> {}
     }
@@ -55,10 +56,16 @@ fn Shell() -> Element {
             header { class: "topbar",
                 div { class: "topbar-inner",
                     Link { to: Route::DealsPage {}, class: "brand",
-                        div { class: "brand-mark", "%" }
+                        img {
+                            class: "brand-logo",
+                            src: asset!("/assets/logo.svg"),
+                            alt: "OnSale logo",
+                            width: "38",
+                            height: "38",
+                        }
                         div {
                             div { class: "brand-title", "OnSale" }
-                            div { class: "brand-sub", "Multi-country grocery deals & price history" }
+                            div { class: "brand-sub", "All your supermarket discounts in one place" }
                         }
                     }
 
