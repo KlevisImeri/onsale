@@ -19,14 +19,26 @@ Multi-country grocery promotions & discounts aggregator, historical SQLite analy
   - `onsale serve` runs the Dioxus web UI, REST JSON API (`/api/*`), and an in-process periodic Tokio sync scheduler (no cron or `systemd` timer required).
   - Also doubles as a CLI (`onsale fetch`, `onsale deals`, `onsale markets`, `onsale stats`).
 
-## Quick Start (Docker)
+## Quick Start (Docker / GHCR)
 
 ```bash
-docker compose up -d --build
-# Open http://127.0.0.1:8742 (or set HOST_PORT=...)
+docker compose pull && docker compose up -d
+# Open http://127.0.0.1:8084 (or set HOST_PORT=...)
 ```
 
 Your SQLite database persists at `./data/onsale.db` and can be queried directly with `sqlite3` or any analytics tool while the service runs (WAL mode enabled).
+
+### Local Build, Push to `ghcr.io`, and Deploy
+
+Images are built locally and pushed directly to GitHub Container Registry (no cloud CI build):
+
+```bash
+# One-time login to ghcr.io (classic PAT with write:packages scope)
+echo "$GHCR_TOKEN" | docker login ghcr.io -u KlevisImeri --password-stdin
+
+# Test, build locally, push ghcr.io/klevisimeri/onsale:latest, and update sshkos0
+./deploy.sh
+```
 
 ## Local Development
 

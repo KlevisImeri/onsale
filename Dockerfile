@@ -36,6 +36,10 @@ RUN dx build --release --fullstack
 
 FROM debian:trixie-slim AS runtime
 
+LABEL org.opencontainers.image.source="https://github.com/KlevisImeri/onsale" \
+      org.opencontainers.image.description="Multi-country grocery promotions aggregator, SQLite archive, and Dioxus web UI" \
+      org.opencontainers.image.licenses="MIT"
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     libssl3 \

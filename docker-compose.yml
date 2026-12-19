@@ -1,13 +1,12 @@
 services:
   onsale:
-    image: onsale:latest
-    build: .
+    image: ghcr.io/klevisimeri/onsale:latest
     container_name: onsale
     restart: unless-stopped
     ports:
-      # Bound to loopback on a dedicated non-standard port to avoid collisions
-      # with other local containers; fronted by Cloudflare Tunnel or reverse proxy.
-      - "127.0.0.1:${HOST_PORT:-8742}:8080"
+      # Loopback-only on port 8084 (8081-8083 already used on sshkos0);
+      # expose via Cloudflare Tunnel or reverse proxy.
+      - "127.0.0.1:${HOST_PORT:-8084}:8080"
     volumes:
       - ./data:/data
     environment:
