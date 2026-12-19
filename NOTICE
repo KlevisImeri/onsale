@@ -1,0 +1,11 @@
+OnSale
+Copyright 2026 Klevis Imeri
+
+This software was created by Klevis Imeri (https://github.com/KlevisImeri/onsale).
+Any redistribution, fork, or derivative work of this software must retain this
+attribution notice under Section 4(d) of the Apache License, Version 2.0.
+
+Third-party acknowledgments (MIT-licensed references):
+- Chain endpoint details and normalization patterns adapted in part from
+  swissgroceries-mcp v0.7.4 (MIT License, Copyright (c) 2026 swissgroceries-mcp contributors)
+  and migros-api-wrapper (MIT License, Copyright (c) 2022 Aliyss Snow).

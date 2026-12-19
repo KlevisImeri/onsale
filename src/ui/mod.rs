@@ -1,6 +1,8 @@
 pub mod analytics;
 pub mod deals;
 pub mod markets;
+pub mod store_prefs;
+pub mod stores;
 
 use dioxus::prelude::*;
 
@@ -11,6 +13,8 @@ pub enum Route {
     #[layout(Shell)]
     #[route("/")]
     DealsPage {},
+    #[route("/stores")]
+    StoresPage {},
     #[route("/markets")]
     MarketsPage {},
     #[route("/analytics")]
@@ -22,7 +26,10 @@ pub fn App() -> Element {
     rsx! {
         document::Title { "OnSale — Grocery Discounts & Price Archive" }
         document::Link { rel: "icon", r#type: "image/svg+xml", href: asset!("/assets/logo.svg") }
+        document::Stylesheet { href: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" }
         document::Stylesheet { href: asset!("/assets/style.css") }
+        document::Script { src: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" }
+        document::Script { src: asset!("/assets/map.js") }
         Router::<Route> {}
     }
 }
@@ -30,9 +37,12 @@ pub fn App() -> Element {
 #[component]
 fn Shell() -> Element {
     let route = use_route::<Route>();
+    let prefs = store_prefs::StorePrefs::provide();
     let mut stats_res = use_server_future(get_stats)?;
     let mut sync_banner = use_signal(|| Option::<String>::None);
     let mut triggering = use_signal(|| false);
+
+    let saved_count = prefs.saved_stores.read().len();
 
     let sync_running = stats_res
         .read()
@@ -76,6 +86,15 @@ fn Shell() -> Element {
                             "Today's Deals"
                         }
                         Link {
+                            to: Route::StoresPage {},
+                            class: if matches!(route, Route::StoresPage {}) { "nav-link active" } else { "nav-link" },
+                            if saved_count > 0 {
+                                "My Stores ({saved_count})"
+                            } else {
+                                "Add Stores"
+                            }
+                        }
+                        Link {
                             to: Route::MarketsPage {},
                             class: if matches!(route, Route::MarketsPage {}) { "nav-link active" } else { "nav-link" },
                             "Markets & Sync"
@@ -114,6 +133,23 @@ fn Shell() -> Element {
                 }
                 Outlet::<Route> {}
             }
+
+            footer { class: "site-footer",
+                span { "OnSale — Built by " }
+                a {
+                    href: "https://github.com/KlevisImeri",
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                    "Klevis Imeri"
+                }
+                span { " · " }
+                a {
+                    href: "https://github.com/KlevisImeri/onsale",
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                    "Source (Apache-2.0)"
+                }
+            }
         }
     }
 }
@@ -121,6 +157,11 @@ fn Shell() -> Element {
 #[component]
 fn DealsPage() -> Element {
     rsx! { deals::DealsView {} }
+}
+
+#[component]
+fn StoresPage() -> Element {
+    rsx! { stores::StoresView {} }
 }
 
 #[component]

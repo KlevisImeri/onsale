@@ -20,24 +20,35 @@ pub fn AnalyticsView() -> Element {
         if let Some(st) = stats.as_ref() {
             div { class: "kpi-strip",
                 div { class: "kpi-card",
-                    div { class: "kpi-label", "Total Historical Offers" }
-                    div { class: "kpi-value", "{st.total_historical_offers}" }
-                    div { class: "kpi-sub", "Never deleted — expired offers stay archived" }
+                    div { class: "kpi-label", "Active Offers" }
+                    div { class: "kpi-value", "{st.active_offers}" }
+                    div { class: "kpi-sub", "{st.active_discounted_offers} with % discount" }
                 }
                 div { class: "kpi-card",
-                    div { class: "kpi-label", "Unique Products" }
-                    div { class: "kpi-value", "{st.total_products}" }
-                    div { class: "kpi-sub", "Typed columns for every API field" }
+                    div { class: "kpi-label", "Active Markets" }
+                    div { class: "kpi-value", "{st.active_markets}" }
+                    div { class: "kpi-sub", "Countries: {st.countries.join(\", \")}" }
+                }
+                div { class: "kpi-card",
+                    div { class: "kpi-label", "Historical Archive" }
+                    div { class: "kpi-value", "{st.total_historical_offers}" }
+                    div { class: "kpi-sub", "{st.total_products} unique products" }
                 }
                 div { class: "kpi-card",
                     div { class: "kpi-label", "Fetch Runs Logged" }
                     div { class: "kpi-value", "{st.total_fetch_runs}" }
-                    div { class: "kpi-sub", "Built-in scheduler every {st.next_sync_interval_hours}h" }
+                    div { class: "kpi-sub", "Auto-sync every {st.next_sync_interval_hours}h" }
                 }
                 div { class: "kpi-card",
-                    div { class: "kpi-label", "DB Footprint" }
+                    div { class: "kpi-label", "SQLite Database" }
                     div { class: "kpi-value", "{format_bytes(st.db_size_bytes)}" }
-                    div { class: "kpi-sub", "SQLite WAL + FTS5" }
+                    div { class: "kpi-sub",
+                        if let Some(ts) = &st.last_sync_at {
+                            "Last sync: {ts.chars().take(16).collect::<String>()} UTC"
+                        } else {
+                            "SQLite WAL + FTS5"
+                        }
+                    }
                 }
             }
 

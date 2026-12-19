@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use crate::model::{
     CategoryStat, DashboardStats, DealFilter, DealView, DealsPage, FetchRunView, MarketSummary,
-    SizeChangeView,
+    SizeChangeView, StoreView, haversine_km,
 };
 use crate::server::adapters::{MarketDescriptor, ScrapedOffer};
 
@@ -174,8 +174,15 @@ CREATE TABLE IF NOT EXISTS stores (
     fri_hours TEXT,
     sat_hours TEXT,
     sun_hours TEXT,
+    opening_hours TEXT,
+    is_megastore INTEGER NOT NULL DEFAULT 0,
+    is_pickup_possible INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT,
     UNIQUE(market_id, external_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_stores_market_coords
+    ON stores(market_id, lat, lng);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS products_fts USING fts5(
     name,
@@ -228,6 +235,7 @@ impl Database {
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.execute_batch(SCHEMA_SQL)
             .context("initializing sqlite schema")?;
+        migrate_stores_columns(&conn)?;
         Ok(Self {
             path: path.to_path_buf(),
             conn: Arc::new(Mutex::new(conn)),
@@ -238,6 +246,7 @@ impl Database {
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA_SQL)?;
+        migrate_stores_columns(&conn)?;
         Ok(Self {
             path: PathBuf::from(":memory:"),
             conn: Arc::new(Mutex::new(conn)),
@@ -911,6 +920,47 @@ impl Database {
         {
             conditions.push("o.market_id = ?".to_string());
             values.push(rusqlite::types::Value::Text(market_id.to_lowercase()));
+        } else if let Some(raw_ids) = filter
+            .market_ids
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let ids: Vec<String> = raw_ids
+                .split(',')
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !ids.is_empty() {
+                let placeholders = vec!["?"; ids.len()].join(", ");
+                conditions.push(format!("o.market_id IN ({placeholders})"));
+                for id in ids {
+                    values.push(rusqlite::types::Value::Text(id));
+                }
+            }
+        }
+
+        if let Some(channel) = filter
+            .channel
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+        {
+            match channel.to_ascii_lowercase().as_str() {
+                "in_store" => {
+                    conditions.push("p.is_in_store = 1 AND p.is_online_only = 0".to_string());
+                }
+                "online" => {
+                    conditions.push(
+                        "(p.is_online_only = 1 OR m.id IN ('ch:migros', 'ch:coop', 'ch:aldi', 'ch:ottos', 'ch:volgshop'))"
+                            .to_string(),
+                    );
+                }
+                "online_only" => {
+                    conditions.push("p.is_online_only = 1".to_string());
+                }
+                _ => {}
+            }
         }
 
         if let Some(category) = filter
@@ -1019,11 +1069,11 @@ impl Database {
         let select_sql = format!(
             "SELECT
                 o.id, o.product_id, o.market_id, m.chain, m.country, m.display_name,
-                p.external_id, p.gtin, p.name, p.subtitle, p.description, p.brand,
+                p.external_id, p.secondary_id, p.gtin, p.name, p.subtitle, p.description, p.brand,
                 p.category_root, p.category_path, p.size_raw, p.base_quantity_g_or_ml,
                 p.multipack_count, p.origin, p.image_url, p.product_url, p.labels, p.tags,
                 p.is_organic, p.is_vegan, p.is_vegetarian, p.is_gluten_free, p.is_lactose_free,
-                p.is_regional, p.is_alcohol, p.is_online_only, p.average_rating,
+                p.is_regional, p.is_alcohol, p.is_online_only, p.is_in_store, p.average_rating,
                 p.energy_kcal, p.protein_g,
                 o.price, o.regular_price, o.currency, o.discount_amount, o.discount_pct,
                 o.unit_price, o.unit_price_base, o.unit_price_raw,
@@ -1043,62 +1093,7 @@ impl Database {
         query_vals.push(rusqlite::types::Value::Integer(offset));
 
         let mut stmt = conn.prepare(&select_sql)?;
-        let rows = stmt.query_map(params_from_iter(query_vals.iter()), |r| {
-            Ok(DealView {
-                offer_id: r.get(0)?,
-                product_id: r.get(1)?,
-                market_id: r.get(2)?,
-                chain: r.get(3)?,
-                country: r.get(4)?,
-                market_name: r.get(5)?,
-                external_id: r.get(6)?,
-                gtin: r.get(7)?,
-                name: r.get(8)?,
-                subtitle: r.get(9)?,
-                description: r.get(10)?,
-                brand: r.get(11)?,
-                category_root: r.get(12)?,
-                category_path: r.get(13)?,
-                size_raw: r.get(14)?,
-                base_quantity_g_or_ml: r.get(15)?,
-                multipack_count: r.get(16)?,
-                origin: r.get(17)?,
-                image_url: r.get(18)?,
-                product_url: r.get(19)?,
-                labels: r.get(20)?,
-                tags: r.get(21)?,
-                is_organic: r.get::<_, i64>(22)? != 0,
-                is_vegan: r.get::<_, i64>(23)? != 0,
-                is_vegetarian: r.get::<_, i64>(24)? != 0,
-                is_gluten_free: r.get::<_, i64>(25)? != 0,
-                is_lactose_free: r.get::<_, i64>(26)? != 0,
-                is_regional: r.get::<_, i64>(27)? != 0,
-                is_alcohol: r.get::<_, i64>(28)? != 0,
-                is_online_only: r.get::<_, i64>(29)? != 0,
-                average_rating: r.get(30)?,
-                energy_kcal: r.get(31)?,
-                protein_g: r.get(32)?,
-                price: r.get(33)?,
-                regular_price: r.get(34)?,
-                currency: r.get(35)?,
-                discount_amount: r.get(36)?,
-                discount_pct: r.get(37)?,
-                unit_price: r.get(38)?,
-                unit_price_base: r.get(39)?,
-                unit_price_raw: r.get(40)?,
-                promo_type: r.get(41)?,
-                promo_badge: r.get(42)?,
-                promo_description: r.get(43)?,
-                campaign_title: r.get(44)?,
-                valid_from: r.get(45)?,
-                valid_to: r.get(46)?,
-                valid_text: r.get(47)?,
-                is_active: r.get::<_, i64>(48)? != 0,
-                first_seen_at: r.get(49)?,
-                last_seen_at: r.get(50)?,
-                times_seen: r.get(51)?,
-            })
-        })?;
+        let rows = stmt.query_map(params_from_iter(query_vals.iter()), map_deal_row)?;
 
         let mut items = Vec::new();
         for row in rows {
@@ -1112,6 +1107,311 @@ impl Database {
             offset,
         })
     }
+
+    pub fn get_deal_by_offer_id(&self, offer_id: i64) -> Result<Option<DealView>> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        let deal = conn
+            .query_row(
+                "SELECT
+                    o.id, o.product_id, o.market_id, m.chain, m.country, m.display_name,
+                    p.external_id, p.secondary_id, p.gtin, p.name, p.subtitle, p.description, p.brand,
+                    p.category_root, p.category_path, p.size_raw, p.base_quantity_g_or_ml,
+                    p.multipack_count, p.origin, p.image_url, p.product_url, p.labels, p.tags,
+                    p.is_organic, p.is_vegan, p.is_vegetarian, p.is_gluten_free, p.is_lactose_free,
+                    p.is_regional, p.is_alcohol, p.is_online_only, p.is_in_store, p.average_rating,
+                    p.energy_kcal, p.protein_g,
+                    o.price, o.regular_price, o.currency, o.discount_amount, o.discount_pct,
+                    o.unit_price, o.unit_price_base, o.unit_price_raw,
+                    o.promo_type, o.promo_badge, o.promo_description, o.campaign_title,
+                    o.valid_from, o.valid_to, o.valid_text,
+                    o.is_active, o.first_seen_at, o.last_seen_at, o.times_seen
+                 FROM offers o
+                 JOIN products p ON p.id = o.product_id
+                 JOIN markets m ON m.id = o.market_id
+                 WHERE o.id = ?1",
+                params![offer_id],
+                map_deal_row,
+            )
+            .optional()?;
+        Ok(deal)
+    }
+
+    pub fn upsert_stores(&self, stores: &[StoreView]) -> Result<usize> {
+        if stores.is_empty() {
+            return Ok(0);
+        }
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().expect("db mutex poisoned");
+        let tx = conn.transaction()?;
+        let mut upserted = 0usize;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO stores (
+                    market_id, external_id, name, street, zip, city, lat, lng,
+                    opening_hours, is_megastore, is_pickup_possible, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(market_id, external_id) DO UPDATE SET
+                    name = excluded.name,
+                    street = COALESCE(excluded.street, stores.street),
+                    zip = COALESCE(excluded.zip, stores.zip),
+                    city = COALESCE(excluded.city, stores.city),
+                    lat = excluded.lat,
+                    lng = excluded.lng,
+                    opening_hours = COALESCE(excluded.opening_hours, stores.opening_hours),
+                    is_megastore = excluded.is_megastore,
+                    is_pickup_possible = excluded.is_pickup_possible,
+                    updated_at = excluded.updated_at",
+            )?;
+            for s in stores {
+                if s.external_id.trim().is_empty() || s.name.trim().is_empty() {
+                    continue;
+                }
+                stmt.execute(params![
+                    s.market_id,
+                    s.external_id,
+                    s.name,
+                    s.street,
+                    s.zip,
+                    s.city,
+                    s.lat,
+                    s.lng,
+                    s.opening_hours,
+                    bool_i64(s.is_megastore),
+                    bool_i64(s.is_pickup_possible),
+                    now,
+                ])?;
+                upserted += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(upserted)
+    }
+
+    pub fn store_count_for_market(&self, market_id: &str) -> Result<i64> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM stores WHERE market_id = ?1",
+            params![market_id],
+            |r| r.get(0),
+        )?;
+        Ok(count)
+    }
+
+    pub fn query_stores_near(
+        &self,
+        lat: f64,
+        lng: f64,
+        radius_km: f64,
+        market_id: Option<&str>,
+    ) -> Result<Vec<StoreView>> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        // Rough bounding box first to avoid scanning distant stores, then exact haversine.
+        let lat_delta = (radius_km / 111.0).max(0.01) * 1.2;
+        let lng_delta = (radius_km / (111.0 * lat.to_radians().cos().abs().max(0.2))).max(0.01) * 1.2;
+
+        let (sql, vals): (&str, Vec<rusqlite::types::Value>) = if let Some(mid) = market_id {
+            (
+                "SELECT s.market_id, m.chain, m.country, m.display_name, s.external_id, s.name,
+                        s.street, s.zip, s.city, s.lat, s.lng, s.opening_hours,
+                        s.is_megastore, s.is_pickup_possible
+                 FROM stores s
+                 JOIN markets m ON m.id = s.market_id
+                 WHERE s.market_id = ?1
+                   AND s.lat BETWEEN ?2 AND ?3
+                   AND s.lng BETWEEN ?4 AND ?5",
+                vec![
+                    rusqlite::types::Value::Text(mid.to_lowercase()),
+                    rusqlite::types::Value::Real(lat - lat_delta),
+                    rusqlite::types::Value::Real(lat + lat_delta),
+                    rusqlite::types::Value::Real(lng - lng_delta),
+                    rusqlite::types::Value::Real(lng + lng_delta),
+                ],
+            )
+        } else {
+            (
+                "SELECT s.market_id, m.chain, m.country, m.display_name, s.external_id, s.name,
+                        s.street, s.zip, s.city, s.lat, s.lng, s.opening_hours,
+                        s.is_megastore, s.is_pickup_possible
+                 FROM stores s
+                 JOIN markets m ON m.id = s.market_id
+                 WHERE s.lat BETWEEN ?1 AND ?2
+                   AND s.lng BETWEEN ?3 AND ?4",
+                vec![
+                    rusqlite::types::Value::Real(lat - lat_delta),
+                    rusqlite::types::Value::Real(lat + lat_delta),
+                    rusqlite::types::Value::Real(lng - lng_delta),
+                    rusqlite::types::Value::Real(lng + lng_delta),
+                ],
+            )
+        };
+
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map(params_from_iter(vals.iter()), |r| {
+            let mid: String = r.get(0)?;
+            let ext_id: String = r.get(4)?;
+            let slat: f64 = r.get::<_, Option<f64>>(9)?.unwrap_or(0.0);
+            let slng: f64 = r.get::<_, Option<f64>>(10)?.unwrap_or(0.0);
+            Ok(StoreView {
+                id: StoreView::composite_id(&mid, &ext_id),
+                market_id: mid,
+                chain: r.get(1)?,
+                country: r.get(2)?,
+                market_name: r.get(3)?,
+                external_id: ext_id,
+                name: r.get(5)?,
+                street: r.get(6)?,
+                zip: r.get(7)?,
+                city: r.get(8)?,
+                lat: slat,
+                lng: slng,
+                distance_km: None,
+                opening_hours: r.get(11)?,
+                is_megastore: r.get::<_, i64>(12)? != 0,
+                is_pickup_possible: r.get::<_, i64>(13)? != 0,
+            })
+        })?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let mut s = row?;
+            let dist = haversine_km(lat, lng, s.lat, s.lng);
+            if dist <= radius_km {
+                s.distance_km = Some((dist * 100.0).round() / 100.0);
+                out.push(s);
+            }
+        }
+        out.sort_by(|a, b| {
+            a.distance_km
+                .unwrap_or(f64::MAX)
+                .total_cmp(&b.distance_km.unwrap_or(f64::MAX))
+        });
+        Ok(out)
+    }
+
+    pub fn get_stores_by_ids(&self, composite_ids: &[String]) -> Result<Vec<StoreView>> {
+        if composite_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT s.market_id, m.chain, m.country, m.display_name, s.external_id, s.name,
+                    s.street, s.zip, s.city, s.lat, s.lng, s.opening_hours,
+                    s.is_megastore, s.is_pickup_possible
+             FROM stores s
+             JOIN markets m ON m.id = s.market_id
+             WHERE s.market_id = ?1 AND s.external_id = ?2",
+        )?;
+        let mut out = Vec::new();
+        for cid in composite_ids {
+            if let Some((mid, ext)) = cid.split_once("::")
+                && let Some(store) = stmt
+                    .query_row(params![mid, ext], |r| {
+                        let m_id: String = r.get(0)?;
+                        let e_id: String = r.get(4)?;
+                        Ok(StoreView {
+                            id: StoreView::composite_id(&m_id, &e_id),
+                            market_id: m_id,
+                            chain: r.get(1)?,
+                            country: r.get(2)?,
+                            market_name: r.get(3)?,
+                            external_id: e_id,
+                            name: r.get(5)?,
+                            street: r.get(6)?,
+                            zip: r.get(7)?,
+                            city: r.get(8)?,
+                            lat: r.get::<_, Option<f64>>(9)?.unwrap_or(0.0),
+                            lng: r.get::<_, Option<f64>>(10)?.unwrap_or(0.0),
+                            distance_km: None,
+                            opening_hours: r.get(11)?,
+                            is_megastore: r.get::<_, i64>(12)? != 0,
+                            is_pickup_possible: r.get::<_, i64>(13)? != 0,
+                        })
+                    })
+                    .optional()?
+            {
+                out.push(store);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn map_deal_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DealView> {
+    Ok(DealView {
+        offer_id: r.get(0)?,
+        product_id: r.get(1)?,
+        market_id: r.get(2)?,
+        chain: r.get(3)?,
+        country: r.get(4)?,
+        market_name: r.get(5)?,
+        external_id: r.get(6)?,
+        secondary_id: r.get(7)?,
+        gtin: r.get(8)?,
+        name: r.get(9)?,
+        subtitle: r.get(10)?,
+        description: r.get(11)?,
+        brand: r.get(12)?,
+        category_root: r.get(13)?,
+        category_path: r.get(14)?,
+        size_raw: r.get(15)?,
+        base_quantity_g_or_ml: r.get(16)?,
+        multipack_count: r.get(17)?,
+        origin: r.get(18)?,
+        image_url: r.get(19)?,
+        product_url: r.get(20)?,
+        labels: r.get(21)?,
+        tags: r.get(22)?,
+        is_organic: r.get::<_, i64>(23)? != 0,
+        is_vegan: r.get::<_, i64>(24)? != 0,
+        is_vegetarian: r.get::<_, i64>(25)? != 0,
+        is_gluten_free: r.get::<_, i64>(26)? != 0,
+        is_lactose_free: r.get::<_, i64>(27)? != 0,
+        is_regional: r.get::<_, i64>(28)? != 0,
+        is_alcohol: r.get::<_, i64>(29)? != 0,
+        is_online_only: r.get::<_, i64>(30)? != 0,
+        is_in_store: r.get::<_, i64>(31)? != 0,
+        average_rating: r.get(32)?,
+        energy_kcal: r.get(33)?,
+        protein_g: r.get(34)?,
+        price: r.get(35)?,
+        regular_price: r.get(36)?,
+        currency: r.get(37)?,
+        discount_amount: r.get(38)?,
+        discount_pct: r.get(39)?,
+        unit_price: r.get(40)?,
+        unit_price_base: r.get(41)?,
+        unit_price_raw: r.get(42)?,
+        promo_type: r.get(43)?,
+        promo_badge: r.get(44)?,
+        promo_description: r.get(45)?,
+        campaign_title: r.get(46)?,
+        valid_from: r.get(47)?,
+        valid_to: r.get(48)?,
+        valid_text: r.get(49)?,
+        is_active: r.get::<_, i64>(50)? != 0,
+        first_seen_at: r.get(51)?,
+        last_seen_at: r.get(52)?,
+        times_seen: r.get(53)?,
+    })
+}
+
+fn migrate_stores_columns(conn: &Connection) -> Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(stores)")?;
+    let existing: std::collections::HashSet<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<std::result::Result<_, _>>()?;
+    let migrations = [
+        ("opening_hours", "ALTER TABLE stores ADD COLUMN opening_hours TEXT"),
+        ("is_megastore", "ALTER TABLE stores ADD COLUMN is_megastore INTEGER NOT NULL DEFAULT 0"),
+        ("is_pickup_possible", "ALTER TABLE stores ADD COLUMN is_pickup_possible INTEGER NOT NULL DEFAULT 0"),
+        ("updated_at", "ALTER TABLE stores ADD COLUMN updated_at TEXT"),
+    ];
+    for (col, sql) in migrations {
+        if !existing.contains(col) {
+            conn.execute(sql, [])?;
+        }
+    }
+    Ok(())
 }
 
 fn bool_i64(b: bool) -> i64 {
@@ -1475,6 +1775,171 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         let _ = std::fs::remove_file(tmp.with_extension("db-wal"));
         let _ = std::fs::remove_file(tmp.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn filters_by_market_ids_and_purchase_channel() {
+        let db = seed_multi_market_db();
+
+        // Add an online-only Coop deal to verify channel filtering.
+        let run = db.start_fetch_run("ch:coop").unwrap();
+        let mut online_item = ScrapedOffer {
+            external_id: "c_online".into(),
+            name: "Coop Online Kaffee".into(),
+            is_online_only: true,
+            is_in_store: false,
+            is_purchasable: true,
+            price: 14.90,
+            regular_price: Some(19.90),
+            currency: "CHF".into(),
+            ..Default::default()
+        };
+        online_item.secondary_id = Some("sec-online".into());
+        db.persist_market_offers("ch:coop", run, &[online_item]).unwrap();
+
+        // Multi-market My Stores filter: only ch:migros (2 items) and de:lidl (1 item) = 3 total.
+        let mine = db
+            .query_deals(&DealFilter {
+                market_ids: Some("ch:migros, de:lidl".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(mine.total, 3);
+        assert!(
+            mine.items
+                .iter()
+                .all(|d| d.market_id == "ch:migros" || d.market_id == "de:lidl")
+        );
+
+        // Channel: online_only returns only c_online.
+        let online_only = db
+            .query_deals(&DealFilter {
+                channel: Some("online_only".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(online_only.total, 1);
+        assert_eq!(online_only.items[0].external_id, "c_online");
+
+        // Channel: in_store excludes online_only items.
+        let in_store = db
+            .query_deals(&DealFilter {
+                channel: Some("in_store".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(in_store.items.iter().all(|d| !d.is_online_only && d.is_in_store));
+
+        // Channel: online includes online-delivery chains (Migros, Coop) + online_only items,
+        // and excludes in-store-only Denner & Lidl DE in-store.
+        let can_buy_online = db
+            .query_deals(&DealFilter {
+                channel: Some("online".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            can_buy_online
+                .items
+                .iter()
+                .all(|d| d.market_id == "ch:migros" || d.market_id == "ch:coop")
+        );
+
+        // get_deal_by_offer_id loads secondary_id and is_in_store.
+        let fetched = db
+            .get_deal_by_offer_id(online_only.items[0].offer_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fetched.secondary_id.as_deref(), Some("sec-online"));
+        assert!(!fetched.is_in_store);
+    }
+
+    #[test]
+    fn upserts_and_queries_nearby_stores_and_by_ids() {
+        let db = seed_multi_market_db();
+        let stores = vec![
+            StoreView {
+                id: StoreView::composite_id("ch:migros", "0150202"),
+                market_id: "ch:migros".into(),
+                chain: "migros".into(),
+                country: "CH".into(),
+                market_name: "Migros (CH)".into(),
+                external_id: "0150202".into(),
+                name: "Migros Zürich - City".into(),
+                street: Some("Löwenstrasse 31-35".into()),
+                zip: Some("8001".into()),
+                city: Some("Zürich".into()),
+                lat: 47.375286,
+                lng: 8.536137,
+                distance_km: None,
+                opening_hours: Some("09:00–20:00".into()),
+                is_megastore: false,
+                is_pickup_possible: false,
+            },
+            StoreView {
+                id: StoreView::composite_id("ch:coop", "1905"),
+                market_id: "ch:coop".into(),
+                chain: "coop".into(),
+                country: "CH".into(),
+                market_name: "Coop (CH)".into(),
+                external_id: "1905".into(),
+                name: "Coop Bahnhofbrücke".into(),
+                street: Some("Bahnhofbrücke 1".into()),
+                zip: Some("8001".into()),
+                city: Some("Zürich".into()),
+                lat: 47.376709,
+                lng: 8.542133,
+                distance_km: None,
+                opening_hours: Some("06:00 - 22:00".into()),
+                is_megastore: false,
+                is_pickup_possible: true,
+            },
+            StoreView {
+                id: StoreView::composite_id("ch:coop", "9999"),
+                market_id: "ch:coop".into(),
+                chain: "coop".into(),
+                country: "CH".into(),
+                market_name: "Coop (CH)".into(),
+                external_id: "9999".into(),
+                name: "Coop Basel".into(),
+                street: Some("Freie Strasse 1".into()),
+                zip: Some("4001".into()),
+                city: Some("Basel".into()),
+                lat: 47.5596,
+                lng: 7.5886,
+                distance_km: None,
+                opening_hours: None,
+                is_megastore: true,
+                is_pickup_possible: true,
+            },
+        ];
+
+        assert_eq!(db.upsert_stores(&stores).unwrap(), 3);
+        assert_eq!(db.store_count_for_market("ch:coop").unwrap(), 2);
+
+        // Query within 2 km of Zurich HB: finds Bahnhofbrücke first (~40 m), then City (~460 m), excludes Basel.
+        let near = db.query_stores_near(47.3769, 8.5417, 2.0, None).unwrap();
+        assert_eq!(near.len(), 2);
+        assert_eq!(near[0].external_id, "1905");
+        assert_eq!(near[1].external_id, "0150202");
+
+        // Filter to ch:migros only.
+        let migros_only = db
+            .query_stores_near(47.3769, 8.5417, 2.0, Some("ch:migros"))
+            .unwrap();
+        assert_eq!(migros_only.len(), 1);
+        assert_eq!(migros_only[0].name, "Migros Zürich - City");
+
+        // Lookup by composite IDs (ignores "*" whole-chain placeholders safely).
+        let by_ids = db
+            .get_stores_by_ids(&[
+                "ch:migros::0150202".into(),
+                "ch:coop::*".into(),
+                "ch:coop::9999".into(),
+            ])
+            .unwrap();
+        assert_eq!(by_ids.len(), 2);
+        assert!(by_ids.iter().any(|s| s.external_id == "9999" && s.is_megastore));
     }
 }
 

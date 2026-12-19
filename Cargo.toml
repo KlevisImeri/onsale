@@ -8,8 +8,9 @@ name = "onsale"
 version = "0.1.0"
 edition = "2024"
 description = "Multi-country grocery promotions & discounts aggregator, SQLite historical archive, and Dioxus web UI"
+authors = ["Klevis Imeri"]
 repository = "https://github.com/KlevisImeri/onsale"
-license = "MIT"
+license = "Apache-2.0"
 
 [dependencies]
 dioxus = { version = "=0.7.10", features = ["router", "fullstack"] }

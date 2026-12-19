@@ -1,7 +1,8 @@
 use dioxus::prelude::*;
 
 use crate::model::{
-    DashboardStats, DealFilter, DealsPage, FetchRunView, MarketSummary, SyncTriggerResult,
+    DashboardStats, DealAvailability, DealAvailabilityRequest, DealFilter, DealsPage, FetchRunView,
+    MarketSummary, NearbyStoresRequest, NearbyStoresResponse, SyncTriggerResult,
 };
 
 #[server]
@@ -59,4 +60,26 @@ pub async fn trigger_sync(market_id: Option<String>) -> Result<SyncTriggerResult
         "A sync is already running".to_string()
     };
     Ok(SyncTriggerResult { started, message })
+}
+
+#[server]
+pub async fn find_nearby_stores(
+    req: NearbyStoresRequest,
+) -> Result<NearbyStoresResponse, ServerFnError> {
+    let st = crate::server::state()?;
+    st.stores
+        .find_nearby(req)
+        .await
+        .map_err(|e| ServerFnError::new(e.to_string()))
+}
+
+#[server]
+pub async fn get_deal_availability(
+    req: DealAvailabilityRequest,
+) -> Result<DealAvailability, ServerFnError> {
+    let st = crate::server::state()?;
+    st.stores
+        .check_deal_availability(req)
+        .await
+        .map_err(|e| ServerFnError::new(e.to_string()))
 }

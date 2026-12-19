@@ -2,13 +2,14 @@ pub mod adapters;
 pub mod config;
 pub mod db;
 pub mod scheduler;
+pub mod stores;
 
 use std::sync::OnceLock;
 
 use anyhow::Result;
 use dioxus::server::axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -16,16 +17,20 @@ use dioxus::server::axum::{
 use dioxus::server::{DioxusRouterExt, ServeConfig};
 use serde::Deserialize;
 
-use crate::model::{DealFilter, SyncTriggerResult};
+use crate::model::{
+    DealAvailabilityRequest, DealFilter, NearbyStoresRequest, SyncTriggerResult,
+};
 use crate::server::config::Config;
 use crate::server::db::Database;
 use crate::server::scheduler::SyncEngine;
+use crate::server::stores::StoreService;
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: Config,
     pub db: Database,
     pub sync: SyncEngine,
+    pub stores: StoreService,
 }
 
 static GLOBAL_STATE: OnceLock<AppState> = OnceLock::new();
@@ -33,7 +38,13 @@ static GLOBAL_STATE: OnceLock<AppState> = OnceLock::new();
 pub fn init_global_state(config: Config) -> Result<AppState> {
     let db = Database::open(&config.db_path)?;
     let sync = SyncEngine::new(db.clone(), &config)?;
-    let state = AppState { config, db, sync };
+    let stores = StoreService::new(db.clone(), config.clone())?;
+    let state = AppState {
+        config,
+        db,
+        sync,
+        stores,
+    };
     let _ = GLOBAL_STATE.set(state.clone());
     Ok(state)
 }
@@ -52,6 +63,24 @@ struct SyncQuery {
 #[derive(Debug, Deserialize)]
 struct RunsQuery {
     limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NearbyStoresQuery {
+    query: Option<String>,
+    q: Option<String>,
+    lat: Option<f64>,
+    lng: Option<f64>,
+    radius_km: Option<f64>,
+    country: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AvailabilityQuery {
+    saved: Option<String>,
+    lat: Option<f64>,
+    lng: Option<f64>,
+    radius_km: Option<f64>,
 }
 
 async fn api_health(State(st): State<AppState>) -> impl IntoResponse {
@@ -132,11 +161,62 @@ async fn api_sync(
     })
 }
 
+async fn api_stores_nearby(
+    State(st): State<AppState>,
+    Query(q): Query<NearbyStoresQuery>,
+) -> impl IntoResponse {
+    let req = NearbyStoresRequest {
+        query: q.query.or(q.q),
+        lat: q.lat,
+        lng: q.lng,
+        radius_km: q.radius_km,
+        country: q.country,
+    };
+    match st.stores.find_nearby(req).await {
+        Ok(res) => (StatusCode::OK, Json(serde_json::to_value(res).unwrap())),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn api_deal_availability(
+    State(st): State<AppState>,
+    Path(offer_id): Path<i64>,
+    Query(q): Query<AvailabilityQuery>,
+) -> impl IntoResponse {
+    let saved_store_ids = q
+        .saved
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let req = DealAvailabilityRequest {
+        offer_id,
+        saved_store_ids,
+        lat: q.lat,
+        lng: q.lng,
+        radius_km: q.radius_km,
+    };
+    match st.stores.check_deal_availability(req).await {
+        Ok(res) => (StatusCode::OK, Json(serde_json::to_value(res).unwrap())),
+        Err(e) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        ),
+    }
+}
+
 pub fn build_api_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(api_health))
         .route("/api/deals", get(api_deals))
+        .route("/api/deals/{offer_id}/availability", get(api_deal_availability))
         .route("/api/markets", get(api_markets))
+        .route("/api/stores/nearby", get(api_stores_nearby))
         .route("/api/stats", get(api_stats))
         .route("/api/runs", get(api_runs))
         .route("/api/sync", post(api_sync))
@@ -253,10 +333,12 @@ mod tests {
         db.finish_fetch_run(run_id, "ok", &summary, 50, None)
             .unwrap();
 
+        let stores = StoreService::new(db.clone(), cfg.clone()).unwrap();
         let state = AppState {
             config: cfg,
             db,
             sync,
+            stores,
         };
         let app = build_api_router(state);
 
@@ -293,6 +375,33 @@ mod tests {
             .unwrap();
         assert_eq!(deals.total, 1);
         assert_eq!(deals.items[0].name, "Bio Lachsfilet");
+
+        // /api/deals?market_ids=...&channel=online
+        let filtered: DealsPage = client
+            .get(format!(
+                "http://{addr}/api/deals?market_ids=ch:migros,ch:coop&channel=online"
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(filtered.total, 1);
+
+        // /api/deals/{offer_id}/availability (no saved stores -> returns delivery info cleanly)
+        let offer_id = deals.items[0].offer_id;
+        let avail: crate::model::DealAvailability = client
+            .get(format!("http://{addr}/api/deals/{offer_id}/availability"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(avail.offer_id, offer_id);
+        assert!(avail.delivery.has_online_delivery);
+        assert!(avail.delivery.supports_live_stock);
 
         // /api/markets
         let markets: Vec<MarketSummary> = client
