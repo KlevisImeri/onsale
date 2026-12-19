@@ -33,10 +33,10 @@ Your SQLite database persists at `./data/onsale.db` and can be queried directly 
 Images are built locally and pushed directly to GitHub Container Registry (no cloud CI build):
 
 ```bash
-# One-time login to ghcr.io (classic PAT with write:packages scope)
-echo "$GHCR_TOKEN" | docker login ghcr.io -u KlevisImeri --password-stdin
+# One-time: make sure your gh CLI token includes write:packages
+gh auth refresh -h github.com -s write:packages
 
-# Test, build locally, push ghcr.io/klevisimeri/onsale:latest, and update sshkos0
+# Test, build locally, log into ghcr.io via gh, push image, and update sshkos0
 ./deploy.sh
 ```
 

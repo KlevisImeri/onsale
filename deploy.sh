@@ -11,6 +11,9 @@ cargo test --features server
 echo "==> Building Docker image locally (${IMAGE})..."
 docker build -t "${IMAGE}" .
 
+echo "==> Logging Docker into ghcr.io via gh CLI..."
+gh auth token | docker login ghcr.io -u KlevisImeri --password-stdin
+
 echo "==> Pushing ${IMAGE} to GitHub Container Registry..."
 docker push "${IMAGE}"
 
