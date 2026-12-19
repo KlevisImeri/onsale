@@ -323,10 +323,6 @@ a {
   outline-offset: 2px;
 }
 
-.deal-card-link:hover .deal-link {
-  text-decoration: underline;
-}
-
 .deal-media {
   position: relative;
   height: 172px;
@@ -499,6 +495,11 @@ a {
 .mini-pill.prot {
   background: rgba(56, 189, 248, 0.16);
   color: #7dd3fc;
+}
+
+.mini-pill.online {
+  background: var(--amber-soft);
+  color: #fcd34d;
 }
 
 .deal-link {

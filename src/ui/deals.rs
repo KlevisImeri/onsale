@@ -301,20 +301,20 @@ fn DealCard(deal: DealView) -> Element {
                 href: "{url}",
                 target: "_blank",
                 rel: "noopener noreferrer",
-                DealCardInner { deal, has_link: true }
+                DealCardInner { deal }
             }
         }
     } else {
         rsx! {
             article { class: "deal-card",
-                DealCardInner { deal, has_link: false }
+                DealCardInner { deal }
             }
         }
     }
 }
 
 #[component]
-fn DealCardInner(deal: DealView, has_link: bool) -> Element {
+fn DealCardInner(deal: DealView) -> Element {
     let badge_text = if let Some(pct) = deal.discount_pct.filter(|p| *p > 0.0) {
         Some(format!("-{pct:.0}%"))
     } else {
@@ -363,6 +363,11 @@ fn DealCardInner(deal: DealView, has_link: bool) -> Element {
             }
 
             div { class: "pill-list",
+                if deal.is_online_only {
+                    span { class: "mini-pill online", "Online only" }
+                } else if deal.promo_type.as_deref() == Some("megastore_promo") {
+                    span { class: "mini-pill online", "Megastore" }
+                }
                 if deal.is_organic {
                     span { class: "mini-pill bio", "Bio" }
                 }
@@ -401,9 +406,6 @@ fn DealCardInner(deal: DealView, has_link: bool) -> Element {
                     } else {
                         "Seen {deal.times_seen}x"
                     }
-                }
-                if has_link {
-                    span { class: "deal-link", "Open →" }
                 }
             }
         }
@@ -472,15 +474,28 @@ mod tests {
     }
 
     #[test]
-    fn deal_card_with_url_renders_whole_card_as_anchor() {
+    fn deal_card_with_url_renders_whole_card_as_anchor_without_open_button() {
         let deal = sample_deal(Some("https://www.migros.ch/de/product/12345"));
         let html = dioxus::ssr::render_element(rsx! { DealCard { deal } });
         assert!(html.contains("<a class=\"deal-card deal-card-link\""));
         assert!(html.contains("href=\"https://www.migros.ch/de/product/12345\""));
         assert!(html.contains("target=\"_blank\""));
         assert!(html.contains("rel=\"noopener noreferrer\""));
-        assert!(html.contains("<span class=\"deal-link\">Open →</span>"));
+        assert!(!html.contains("Open →"));
         assert_eq!(html.matches("<a ").count(), 1);
+    }
+
+    #[test]
+    fn deal_card_renders_online_only_and_megastore_pills() {
+        let mut online_deal = sample_deal(Some("https://www.coop.ch/de/p/1"));
+        online_deal.is_online_only = true;
+        let online_html = dioxus::ssr::render_element(rsx! { DealCard { deal: online_deal } });
+        assert!(online_html.contains("Online only"));
+
+        let mut mega_deal = sample_deal(Some("https://www.coop.ch/de/p/2"));
+        mega_deal.promo_type = Some("megastore_promo".to_string());
+        let mega_html = dioxus::ssr::render_element(rsx! { DealCard { deal: mega_deal } });
+        assert!(mega_html.contains("Megastore"));
     }
 
     #[test]
